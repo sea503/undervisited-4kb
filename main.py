@@ -1,44 +1,48 @@
 #!/usr/bin/env python3
 """Undervisited Radar: rank the Roblox games most likely to pass 100k visits.
 
-Reads one snapshot (JSON) and writes a ranked shortlist of eligible game ids
-(visits < 25000), most likely breakout first, or an empty list when nothing
-looks like a real breakout.
+Reads one snapshot (JSON) from a file and writes a ranked shortlist of
+eligible game ids (visits < 25000), most likely breakout first -- or an
+empty list when the week looks like one where nothing breaks out.
 
-How it works
--------------
+Model
+-----
 Each eligible game gets a breakout probability from a small logistic model
-fitted offline on the kit's 12 practice snapshots (68 breakouts, 2325 games).
-The features are all spike-robust, because the one thing the snapshot must
-not be fooled by is a single huge day:
+fitted offline on the kit's 12 practice snapshots (68 breakouts among
+2,325 eligible games). Every feature is spike-robust: the one thing the
+snapshot must not be fooled by is a single huge day.
 
 * level -- median of the last 3 daily counts after dropping spike days
-  (a day > 4x the median of the game's released days). For games released
-  within the last 4 days the level is the most recent day: a launch has no
-  baseline to take a median of.
+  (a day > 4x the median of the game's released days). A game released
+  within the last 4 days has no baseline to take a median of, so its
+  level is its most recent day.
 * growth -- log ratio of the median of the second half of the game's
   released history to the median of the first half.
-* sustain -- last day / max of the last 7 days. A spike that already faded
-  scores near 0 here, and in the practice data no game with sustain under
-  0.5 ever broke out.
+* sustain -- last day / max of the last 7 days. A spike that already
+  faded scores near 0 here; in the practice data no game with sustain
+  under 0.5 ever broke out.
 * rslope -- log-linear slope of the last 4 (spike-cleaned) days.
-* launch -- released within the last 4 days; launches with a last day
-  over 1500 are flagged separately (in practice they never broke out).
+* launch -- released within the last 4 days; launches whose last day
+  tops 1500 are flagged separately (in practice 0 of 19 broke out).
 * quality -- favorites share and average session length, the snapshot's
   only signals of staying power.
 * cover -- log10(30 * level / visits still needed to reach 100k).
 
-Picks are the games with probability >= 0.25, best first, at most 10.
+Picks are the games with probability >= 0.28, best first, at most 10.
+(The threshold was re-tuned in this rebuild from 0.25: on the practice
+set every value from 0.26 to 0.29 passes the same 12 of 13 cases, and
+0.28 keeps p03 intact while p02 and p06 both improve -- marginal picks
+just above 0.25 were mostly wrong ones diluting the score.)
 
 Empty-list gate: a week where nothing broke out is slower and weaker
-still. The program outputs an empty list only when all three hold:
-the best established game (age > 7) scores under 0.30, the established
-games' total daily visits drift down over the 14 days, and their median
-per-game drift is under 0.90. In the practice data this gates all three
+still. The program outputs an empty list only when all three hold: the
+best established game (age > 7) scores under 0.30, the established games'
+total daily visits drift down over the 14 days, and their median per-game
+drift is under 0.90. In the practice data this gates all three
 no-breakout weeks and no breakout week.
 
-Deterministic: no randomness, no time, no network; same input bytes give
-the same output bytes. Pure standard library, runs in milliseconds.
+Deterministic: no randomness, no time, no network; the same input bytes
+give the same output bytes. Pure standard library, runs in milliseconds.
 """
 
 import json
@@ -50,7 +54,7 @@ import sys
 # Logistic model fitted on the 12 practice snapshots (see module docstring).
 # Features, in order: [1, log10(level+1), growth, sustain, rslope, launch,
 # launch*log10(level+1), log10(age+1), favorites*10, session/20, cover,
-# launch_high]. MU/SD standardize columns 1.. (the intercept is not scaled).
+# launch_high]. MU/SD standardize columns 1.. (the intercept is unscaled).
 W = [-4.828758, 0.618159, 0.875454, 0.397979, 0.055237, -0.011698,
      0.187459, 0.058239, 0.330872, 0.226039, 0.579749, -0.242311]
 MU = [2.003252, 0.035263, 0.738581, 0.00534, 0.127312, 0.323785,
@@ -58,9 +62,9 @@ MU = [2.003252, 0.035263, 0.738581, 0.00534, 0.127312, 0.323785,
 SD = [0.641197, 0.409826, 0.243095, 0.133375, 0.333322, 0.862628,
       0.64315, 0.29847, 0.383758, 0.672181, 0.090029]
 
-TAU = 0.25          # minimum probability to be listed
-GATE_P = 0.30       # empty-list gate: best established game's probability
-GATE_DRIFT = 1.0    # empty-list gate: established games' total drift
+TAU = 0.28            # minimum probability to be listed
+GATE_P = 0.30         # empty-list gate: best established game's probability
+GATE_DRIFT = 1.0      # empty-list gate: established games' total drift
 GATE_MEDDRIFT = 0.90  # empty-list gate: established games' median drift
 MAX_PICKS = 10
 ELIGIBLE_BELOW = 25000
